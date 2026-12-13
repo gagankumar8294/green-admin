@@ -1,0 +1,620 @@
+.quickQtyInputDirty {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.18);
+}
+
+.dirtyRow {
+  background-color: rgba(245, 158, 11, 0.06) !important;
+}
+
+.unsavedBadge {
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 9999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: rgba(245, 158, 11, 0.15);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.endSaveBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px var(--shadow-color);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.endSaveBarActive {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  border-color: #10b981;
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.2);
+}
+
+.endSaveInfo {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.endSaveMuted {
+  opacity: 0.7;
+}
+
+.endSaveActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.endSaveBtn {
+  background: #10b981;
+  color: #fff;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.endSaveBtn:hover:not(:disabled) {
+  background: #059669;
+}
+
+.endSaveBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   📐 FIXED COLUMN WIDTHS & FIXED ROW HEIGHT (DESKTOP)
+   ========================================================================== */
+
+@media (min-width: 769px) {
+  .fixedTable,
+  .fixedQuickTable {
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .fixedTable tbody tr,
+  .fixedQuickTable tbody tr {
+    height: 82px;
+  }
+
+  .fixedTable th,
+  .fixedTable td,
+  .fixedQuickTable th,
+  .fixedQuickTable td {
+    box-sizing: border-box;
+    padding: 10px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fixedTable tbody td,
+  .fixedQuickTable tbody td {
+    height: 82px;
+    max-height: 82px;
+  }
+
+  .colCheckbox {
+    width: 44px;
+  }
+
+  .colImage {
+    width: 84px;
+  }
+
+  .colName {
+    width: 190px;
+  }
+
+  .colQty {
+    width: 152px;
+  }
+
+  .colInStock {
+    width: 126px;
+  }
+
+  .colPrice {
+    width: 96px;
+  }
+
+  .colStatus {
+    width: 96px;
+  }
+
+  .colDesc {
+    width: 220px;
+  }
+
+  .colWeight {
+    width: 92px;
+  }
+
+  .colCategories {
+    width: 180px;
+  }
+
+  .colDimensions {
+    width: 122px;
+  }
+
+  .colDates {
+    width: 150px;
+  }
+
+  .colActions {
+    width: 112px;
+    text-align: center !important;
+  }
+
+  .colQuickProduct {
+    width: 360px;
+  }
+
+  .colQuickQty {
+    width: 120px;
+  }
+
+  .colQuickAction {
+    width: 145px;
+  }
+
+  .stickyRightCol {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background-color: var(--card-bg);
+    border-left: 1px solid var(--card-border);
+    box-shadow: -12px 0 22px -4px rgba(0, 0, 0, 0.65);
+  }
+
+  .fixedTable thead th.stickyRightCol,
+  .fixedQuickTable thead th.stickyRightCol {
+    z-index: 3;
+    background-color: var(--sidebar-bg);
+  }
+
+  .fixedTable tbody tr:hover td.stickyRightCol,
+  .fixedQuickTable tbody tr:hover td.stickyRightCol {
+    background-color: var(--hover-bg);
+  }
+
+  .fixedTable tbody tr.dirtyRow td.stickyRightCol,
+  .fixedQuickTable tbody tr.dirtyRow td.stickyRightCol {
+    background-color: var(--card-bg);
+    background-image: linear-gradient(
+      rgba(245, 158, 11, 0.08),
+      rgba(245, 158, 11, 0.08)
+    );
+  }
+
+  .fixedTable tbody tr.selectedRowCol td.stickyRightCol,
+  .fixedQuickTable tbody tr.selectedRowCol td.stickyRightCol {
+    background-color: var(--card-bg);
+    background-image: linear-gradient(
+      rgba(16, 185, 129, 0.1),
+      rgba(16, 185, 129, 0.1)
+    );
+  }
+}
+
+.cellTextSingle {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.compactDescCell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  max-height: 62px;
+  overflow: hidden;
+}
+
+.compactDescLine {
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compactReadMoreBtn {
+  align-self: flex-start;
+  background: transparent;
+  color: #10b981;
+  border: 1px solid #10b981;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.compactReadMoreBtn:hover {
+  background: #10b981;
+  color: #fff;
+}
+
+.compactCategoriesWrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.compactCategoryMore {
+  font-size: 11px;
+  font-weight: 700;
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.truncatedTrigger {
+  cursor: help;
+  border-bottom: 1px dashed rgba(156, 163, 175, 0.65);
+}
+
+/* ==========================================================================
+   💬 FLOATING HOVER TOOLTIP
+   ========================================================================== */
+
+.floatingTooltip {
+  position: fixed;
+  z-index: 10050;
+  pointer-events: none;
+  max-width: 340px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #111827;
+  color: #f9fafb;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: tooltipFade 0.12s ease-out;
+}
+
+@keyframes tooltipFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ==========================================================================
+   ✏️ EDIT PRODUCT MODAL
+   ========================================================================== */
+
+.editModalContent {
+  max-width: 780px !important;
+  max-height: 88vh !important;
+}
+
+.editFormGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.editFormField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editFormFieldFull {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editLabel {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  opacity: 0.8;
+}
+
+.editDimensionsRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.editImagePreviewRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.editImageThumb {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  flex-shrink: 0;
+  background: var(--hover-bg);
+}
+
+.editToggleRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+}
+
+.editToggleText {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.editTextarea {
+  min-height: 120px !important;
+  line-height: 1.5;
+}
+
+.editSubImagesBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--hover-bg);
+  border: 1px solid var(--card-border);
+}
+
+.editSubImageRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editSubImageThumb {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--card-border);
+  flex-shrink: 0;
+}
+
+.editRemoveSubBtn {
+  background: #e53935;
+  color: #fff;
+  border: none;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.editRemoveSubBtn:hover {
+  background: #c62828;
+}
+
+.editModalFooter {
+  padding: 14px 20px;
+  border-top: 1px solid var(--card-border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  background: var(--sidebar-bg);
+}
+
+@media (max-width: 768px) {
+  .endSaveBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .endSaveActions {
+    justify-content: flex-end;
+  }
+
+  .editFormGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   🖼️ FLOATING IMAGE HOVER PREVIEW
+   ========================================================================== */
+
+.hoverableImage {
+  cursor: zoom-in;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.hoverableImage:hover {
+  transform: scale(1.06);
+  border-color: #10b981;
+}
+
+.imagePreviewCard {
+  position: fixed;
+  z-index: 10060;
+  pointer-events: none;
+  width: 264px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: tooltipFade 0.14s ease-out;
+}
+
+.imagePreviewFrame {
+  width: 100%;
+  height: 220px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 6px;
+}
+
+.imagePreviewImg {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.imagePreviewMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 2px;
+}
+
+.imagePreviewName {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.imagePreviewDims {
+  font-size: 11px;
+  color: var(--text-muted, #9ca3af);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   🎯 COMPACT ICON ACTION BUTTONS
+   ========================================================================== */
+
+.iconActionsGroup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.iconActionBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.iconActionBtn:hover {
+  transform: translateY(-1px);
+}
+
+.iconEditBtn {
+  background: rgba(25, 118, 210, 0.15);
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.iconEditBtn:hover {
+  background: #1976d2;
+  color: #fff;
+}
+
+.iconTrashBtn {
+  background: rgba(230, 81, 0, 0.15);
+  color: #fb923c;
+  border-color: rgba(249, 115, 22, 0.3);
+}
+
+.iconTrashBtn:hover {
+  background: #e65100;
+  color: #fff;
+}
+
+.iconRestoreBtn {
+  background: rgba(46, 125, 50, 0.18);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.iconRestoreBtn:hover {
+  background: #2e7d32;
+  color: #fff;
+}
+
+.iconDeletePermBtn {
+  background: rgba(198, 40, 40, 0.16);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.iconDeletePermBtn:hover {
+  background: #c62828;
+  color: #fff;
+}
+
+/* ==========================================================================
+   🔝 STACKING ORDER FOR FILTER & PAGE-SIZE DROPDOWNS
+   ========================================================================== */
+
+.controlsBarTop {
+  position: relative;
+  z-index: 35;
+}
+
+.metricsBarTop {
+  position: relative;
+  z-index: 30;
+}

@@ -1,7 +1,9 @@
 "use client";
 import React, { useState, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
+import { FiEdit2, FiTrash2, FiRotateCcw } from "react-icons/fi";
 import styles from "../ProductList/Inventory.module.css";
+import quickStyles from "../ProductList/InventoryQuick.module.css";
 import { API_BASE_URL } from "@/config/api";
 import CustomDropdown from "@/components/Shared/CustomDropdown";
 
@@ -9,6 +11,8 @@ const STOCK_STATUS_OPTIONS = [
   { value: "All", label: "All Statuses" },
   { value: "inStock", label: "In Stock" },
   { value: "outOfStock", label: "Out of Stock" },
+  { value: "qtyZero", label: "Qty = 0" },
+  { value: "qtyPositive", label: "Qty > 0" },
 ];
 
 const SORT_OPTIONS = [
@@ -38,8 +42,33 @@ export default function Inventory() {
   const [products, setProducts] = useState([]);
   const [deletedProducts, setDeletedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState("active"); // "active" or "deleted"
+  const [viewMode, setViewMode] = useState("active"); // "active", "quick", or "deleted"
   const [editId, setEditId] = useState(null);
+
+  // QUICK STOCK & BULK SELECTION STATES (STAGED UNTIL END SAVE)
+  const [pendingChanges, setPendingChanges] = useState({});
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [bulkQtyInput, setBulkQtyInput] = useState("0");
+  const [statusBanner, setStatusBanner] = useState(null);
+  const [tooltip, setTooltip] = useState({
+    visible: false,
+    text: "",
+    x: 0,
+    y: 0,
+    placeBelow: false,
+  });
+  const [imagePreview, setImagePreview] = useState({
+    visible: false,
+    src: "",
+    name: "",
+    productDims: "",
+    naturalW: 0,
+    naturalH: 0,
+    x: 0,
+    y: 0,
+  });
 
   // SEARCH, FILTER, SORT STATES
   const [searchQuery, setSearchQuery] = useState("");
@@ -111,26 +140,31 @@ export default function Inventory() {
     );
   }, []);
 
-  // EDIT
+  // EDIT (OPENS MODAL POPULATED WITH RECORD DATA)
   const handleEdit = (p) => {
     setEditId(p._id);
     const d = p.dimension || p.dimensions || {};
     setFormData({
-      name: p.name || "",
-      description: p.description || "",
-      price: p.price || "",
-      quantity: p.quantity || "",
-      weight: p.weight || "",
-      mainImage: p.mainImage || "",
-      subImages: p.subImages || [],
+      name: p.name ?? "",
+      description: p.description ?? "",
+      price: p.price ?? "",
+      quantity: p.quantity ?? 0,
+      weight: p.weight ?? "",
+      mainImage: p.mainImage ?? "",
+      subImages: Array.isArray(p.subImages) ? [...p.subImages] : [],
       categories: (p.categories || []).join(", "),
       dimension: {
-        length: d.length || "",
-        width: d.width || "",
+        length: d.length ?? "",
+        width: d.width ?? "",
       },
       inStock: p.inStock ?? true,
       status: p.status || "public",
     });
+  };
+
+  const handleCloseEditModal = () => {
+    if (editSaving) return;
+    setEditId(null);
   };
 
   const handleChange = (e) => {
@@ -171,25 +205,289 @@ export default function Inventory() {
     }));
   };
 
-  // SAVE
-  const handleSave = async () => {
-    await fetch(
-      `${API_BASE_URL}/api/products/update/${editId}`,
-      {
+  // SAVE EDIT MODAL
+  const handleSave = async (e) => {
+    if (e) e.preventDefault();
+    if (!editId) return;
+
+    setEditSaving(true);
+    try {
+      const parsedPrice = Number(formData.price);
+      const parsedQty = Number(formData.quantity);
+
+      const payload = {
+        ...formData,
+        price: Number.isFinite(parsedPrice) ? parsedPrice : formData.price,
+        quantity: Number.isFinite(parsedQty) ? Math.max(0, Math.floor(parsedQty)) : 0,
+        categories: formData.categories
+          .split(",")
+          .map((c) => c.trim())
+          .filter(Boolean),
+        subImages: formData.subImages.map((s) => s.trim()).filter(Boolean),
+      };
+
+      const res = await fetch(`${API_BASE_URL}/api/products/update/${editId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...formData,
-          categories: formData.categories
-            .split(",")
-            .map((c) => c.trim()),
-        }),
-      }
-    );
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
 
-    setEditId(null);
-    fetchProducts();
-    fetchDeletedProducts();
+      if (res.ok && data.success && data.product) {
+        setProducts((prev) =>
+          prev.map((item) => (item._id === editId ? data.product : item))
+        );
+        setPendingChanges((prev) => {
+          if (!prev[editId]) return prev;
+          const next = { ...prev };
+          delete next[editId];
+          return next;
+        });
+        setEditId(null);
+        showBanner("success", `Updated "${data.product.name}" successfully`);
+      } else {
+        showBanner("error", data.message || "Failed to update product");
+      }
+    } catch (err) {
+      showBanner("error", `Network error: ${err.message}`);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const showBanner = (type, message) => {
+    setStatusBanner({ type, message });
+    setTimeout(() => {
+      setStatusBanner((prev) => (prev?.message === message ? null : prev));
+    }, 4500);
+  };
+
+  // HELPER: COMPUTE EFFECTIVE STAGED VALUES FOR A PRODUCT
+  const getEffectiveProduct = (p) => {
+    const draft = pendingChanges[p._id];
+    const origQtyStr = String(p.quantity ?? 0);
+    const qtyDisplay = draft?.quantity !== undefined ? draft.quantity : origQtyStr;
+    const isQtyDirty = draft?.quantity !== undefined && qtyDisplay !== origQtyStr;
+
+    const origInStock = Boolean(p.inStock ?? true);
+    const inStockValue = draft?.inStock !== undefined ? draft.inStock : origInStock;
+    const isInStockDirty =
+      draft?.inStock !== undefined && inStockValue !== origInStock;
+
+    const parsedQty = Number(qtyDisplay);
+    const isQtyZero =
+      qtyDisplay !== "" && Number.isFinite(parsedQty) && parsedQty === 0;
+
+    return {
+      qtyDisplay,
+      isQtyDirty,
+      inStockValue,
+      isInStockDirty,
+      isDirty: isQtyDirty || isInStockDirty,
+      isQtyZero,
+    };
+  };
+
+  // STAGE LOCAL CHANGES (SAVED IN ONE BATCH AT THE END)
+  const stageQtyChange = (p, rawValue) => {
+    const origQtyStr = String(p.quantity ?? 0);
+    setPendingChanges((prev) => {
+      const next = { ...prev };
+      const existing = { ...(next[p._id] || {}) };
+      if (rawValue === origQtyStr) {
+        delete existing.quantity;
+      } else {
+        existing.quantity = rawValue;
+      }
+      if (Object.keys(existing).length === 0) {
+        delete next[p._id];
+      } else {
+        next[p._id] = existing;
+      }
+      return next;
+    });
+  };
+
+  const stageSetZero = (p) => {
+    stageQtyChange(p, "0");
+  };
+
+  const stageToggleInStock = (p) => {
+    const origInStock = Boolean(p.inStock ?? true);
+    setPendingChanges((prev) => {
+      const next = { ...prev };
+      const existing = { ...(next[p._id] || {}) };
+      const currentEffective =
+        existing.inStock !== undefined ? existing.inStock : origInStock;
+      const toggled = !currentEffective;
+
+      if (toggled === origInStock) {
+        delete existing.inStock;
+      } else {
+        existing.inStock = toggled;
+      }
+
+      if (Object.keys(existing).length === 0) {
+        delete next[p._id];
+      } else {
+        next[p._id] = existing;
+      }
+      return next;
+    });
+  };
+
+  const dirtySummary = useMemo(() => {
+    const updates = [];
+    const invalidIds = [];
+
+    for (const p of products) {
+      const draft = pendingChanges[p._id];
+      if (!draft) continue;
+
+      const updateItem = { id: p._id };
+      let hasChange = false;
+
+      if (draft.quantity !== undefined) {
+        const origQty = Number(p.quantity ?? 0);
+        const parsed = Number(draft.quantity);
+        if (draft.quantity === "" || !Number.isFinite(parsed) || parsed < 0) {
+          invalidIds.push(p._id);
+          continue;
+        }
+        const cleanQty = Math.floor(parsed);
+        if (cleanQty !== origQty) {
+          updateItem.quantity = cleanQty;
+          hasChange = true;
+        }
+      }
+
+      if (draft.inStock !== undefined) {
+        const origInStock = Boolean(p.inStock ?? true);
+        if (draft.inStock !== origInStock) {
+          updateItem.inStock = draft.inStock;
+          hasChange = true;
+        }
+      }
+
+      if (hasChange) {
+        updates.push(updateItem);
+      }
+    }
+
+    return {
+      updates,
+      invalidIds,
+      totalDirty: updates.length + invalidIds.length,
+    };
+  }, [products, pendingChanges]);
+
+  const handleSaveAllPending = async () => {
+    if (dirtySummary.invalidIds.length > 0) {
+      showBanner(
+        "error",
+        "Please enter a valid non-negative quantity for all modified products."
+      );
+      return;
+    }
+    if (dirtySummary.updates.length === 0) return;
+
+    setSavingBatch(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/products/bulk-stock`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: dirtySummary.updates }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        const updateMap = new Map(
+          dirtySummary.updates.map((u) => [u.id, u])
+        );
+        setProducts((prev) =>
+          prev.map((item) => {
+            const u = updateMap.get(item._id);
+            if (!u) return item;
+            return {
+              ...item,
+              ...(u.quantity !== undefined ? { quantity: u.quantity } : {}),
+              ...(u.inStock !== undefined ? { inStock: u.inStock } : {}),
+            };
+          })
+        );
+        setPendingChanges({});
+        setSelectedIds(new Set());
+        showBanner(
+          "success",
+          `Saved updates for ${dirtySummary.updates.length} product${
+            dirtySummary.updates.length === 1 ? "" : "s"
+          }`
+        );
+      } else {
+        showBanner("error", data.message || "Failed to save stock changes");
+      }
+    } catch (err) {
+      showBanner("error", `Network error: ${err.message}`);
+    } finally {
+      setSavingBatch(false);
+    }
+  };
+
+  const handleDiscardAllPending = () => {
+    setPendingChanges({});
+    showBanner("success", "Discarded unsaved stock changes");
+  };
+
+  // BULK SELECTION & BULK STAGING
+  const toggleSelectId = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const stageBulkQty = (ids, targetQty, label) => {
+    const parsed = Number(targetQty);
+    if (targetQty === "" || !Number.isFinite(parsed) || parsed < 0) {
+      showBanner("error", "Quantity must be 0 or greater");
+      return;
+    }
+    if (!ids || ids.length === 0) {
+      showBanner("error", "Select at least one product first");
+      return;
+    }
+
+    const cleanQtyStr = String(Math.floor(parsed));
+    const productMap = new Map(products.map((p) => [p._id, p]));
+
+    setPendingChanges((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => {
+        const p = productMap.get(id);
+        if (!p) return;
+        const origQtyStr = String(p.quantity ?? 0);
+        const existing = { ...(next[id] || {}) };
+        if (cleanQtyStr === origQtyStr) {
+          delete existing.quantity;
+        } else {
+          existing.quantity = cleanQtyStr;
+        }
+        if (Object.keys(existing).length === 0) {
+          delete next[id];
+        } else {
+          next[id] = existing;
+        }
+      });
+      return next;
+    });
+
+    setSelectedIds(new Set());
+    showBanner(
+      "success",
+      `Staged Qty = ${cleanQtyStr} for ${label}. Click "Save Changes" at the bottom to apply.`
+    );
   };
 
   // SOFT DELETE
@@ -293,22 +591,124 @@ export default function Inventory() {
       .trim();
   };
 
-  // STRIP MARKDOWN FOR PREVIEW SNIPPET
-  const stripMarkdownAndTruncate = (md, maxLength = 60) => {
+  // STRIP MARKDOWN FOR PLAIN TEXT & TOOLTIP
+  const stripMarkdownPlain = (md) => {
     if (!md) return "";
     const clean = cleanMarkdown(md);
-    let plain = clean
-      .replace(/[#*`_~-]/g, "") // Remove common formatting characters
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // Simplify link format
-      .replace(/\s+/g, " ") // Normalize spaces
+    return clean
+      .replace(/[#*`_~-]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\s+/g, " ")
       .trim();
-    if (plain.length <= maxLength) return plain;
-    return plain.slice(0, maxLength) + "...";
+  };
+
+  const showTooltip = (e, fullText) => {
+    if (!fullText) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const viewportW = typeof window !== "undefined" ? window.innerWidth : 1200;
+    const clampedX = Math.min(Math.max(rect.left + rect.width / 2, 180), viewportW - 180);
+    const placeBelow = rect.top < 110;
+    setTooltip({
+      visible: true,
+      text: fullText,
+      x: clampedX,
+      y: placeBelow ? rect.bottom + 8 : rect.top - 8,
+      placeBelow,
+    });
+  };
+
+  const hideTooltip = () => {
+    setTooltip((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  };
+
+  const showImagePreview = (e, p) => {
+    if (!p?.mainImage) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const viewportW = typeof window !== "undefined" ? window.innerWidth : 1200;
+    const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
+    const cardW = 264;
+    const cardH = 290;
+
+    const placeRight = rect.right + 12 + cardW <= viewportW - 12;
+    const x = placeRight
+      ? rect.right + 12
+      : Math.max(12, rect.left - cardW - 12);
+    const y = Math.min(Math.max(rect.top - 24, 12), Math.max(12, viewportH - cardH - 12));
+
+    const d = p.dimension || p.dimensions || {};
+    const productDims =
+      d.length || d.width ? `${d.length || "?"}×${d.width || "?"} cm` : "";
+
+    setImagePreview({
+      visible: true,
+      src: p.mainImage,
+      name: p.name || "",
+      productDims,
+      naturalW: 0,
+      naturalH: 0,
+      x,
+      y,
+    });
+  };
+
+  const hideImagePreview = () => {
+    setImagePreview((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  };
+
+  const renderTruncatedText = (rawText, maxLen, className = "") => {
+    const text = rawText === null || rawText === undefined ? "" : String(rawText);
+    if (!text) return <span className={className}>—</span>;
+    const isExceeded = text.length > maxLen;
+    const display = isExceeded ? `${text.slice(0, maxLen).trimEnd()}...` : text;
+
+    return (
+      <span
+        className={`${quickStyles.cellTextSingle} ${className} ${
+          isExceeded ? quickStyles.truncatedTrigger : ""
+        }`}
+        onMouseEnter={isExceeded ? (e) => showTooltip(e, text) : undefined}
+        onMouseLeave={isExceeded ? hideTooltip : undefined}
+      >
+        {display}
+      </span>
+    );
+  };
+
+  const renderCategoriesCell = (categories = []) => {
+    const cleanCats = categories.filter((c) => c && c.trim());
+    if (cleanCats.length === 0) return <span className={quickStyles.cellTextSingle}>—</span>;
+
+    const fullCatsText = cleanCats.join(", ");
+    const visibleCats = cleanCats.slice(0, 2);
+    const hasHidden = cleanCats.length > 2;
+    const hasLongTag = visibleCats.some((c) => c.length > 10);
+    const isExceeded = hasHidden || hasLongTag || fullCatsText.length > 18;
+
+    return (
+      <div
+        className={`${quickStyles.compactCategoriesWrap} ${
+          isExceeded ? quickStyles.truncatedTrigger : ""
+        }`}
+        onMouseEnter={isExceeded ? (e) => showTooltip(e, fullCatsText) : undefined}
+        onMouseLeave={isExceeded ? hideTooltip : undefined}
+      >
+        {visibleCats.map((cat, idx) => (
+          <span key={`${cat}-${idx}`} className={styles.categoryTag}>
+            {cat.length > 10 ? `${cat.slice(0, 10).trimEnd()}...` : cat}
+          </span>
+        ))}
+        {hasHidden && (
+          <span className={quickStyles.compactCategoryMore}>
+            +{cleanCats.length - 2}
+          </span>
+        )}
+      </div>
+    );
   };
 
   // CLIENT-SIDE FILTERING & SORTING
   const filteredProducts = useMemo(() => {
-    let result = viewMode === "active" ? [...products] : [...deletedProducts];
+    let result = viewMode === "deleted" ? [...deletedProducts] : [...products];
 
     // Search Query (Name / Description / Categories)
     if (searchQuery.trim()) {
@@ -332,8 +732,14 @@ export default function Inventory() {
 
     // Stock Status Filter
     if (stockStatus !== "All") {
-      const isInstock = stockStatus === "inStock";
-      result = result.filter((p) => (p.inStock ?? true) === isInstock);
+      if (stockStatus === "qtyZero") {
+        result = result.filter((p) => Number(p.quantity || 0) === 0);
+      } else if (stockStatus === "qtyPositive") {
+        result = result.filter((p) => Number(p.quantity || 0) > 0);
+      } else {
+        const isInstock = stockStatus === "inStock";
+        result = result.filter((p) => (p.inStock ?? true) === isInstock);
+      }
     }
 
     // Sort Logic
@@ -370,12 +776,78 @@ export default function Inventory() {
   // Reset page when search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedCategory, stockStatus, itemsPerPage]);
+  }, [searchQuery, selectedCategory, stockStatus, itemsPerPage, viewMode]);
+
+  const handleSwitchViewMode = (mode) => {
+    setViewMode(mode);
+    setEditId(null);
+    setSelectedIds(new Set());
+  };
 
   const paginatedProducts = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
     return filteredProducts.slice(start, start + itemsPerPage);
   }, [filteredProducts, currentPage, itemsPerPage]);
+
+  const pageIds = useMemo(() => paginatedProducts.map((p) => p._id), [paginatedProducts]);
+  const filteredIds = useMemo(() => filteredProducts.map((p) => p._id), [filteredProducts]);
+  const allPageSelected =
+    pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id));
+
+  const toggleSelectPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        pageIds.forEach((id) => next.delete(id));
+      } else {
+        pageIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedIds(new Set(filteredIds));
+  };
+
+  const renderQuickQtyCell = (p, showSetZeroInline = true) => {
+    const { qtyDisplay, isQtyDirty, isQtyZero } = getEffectiveProduct(p);
+
+    return (
+      <div className={styles.quickQtyWrapper}>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          value={qtyDisplay}
+          disabled={savingBatch}
+          aria-label={`Quantity for ${p.name}`}
+          onChange={(e) => stageQtyChange(p, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && isQtyDirty) {
+              stageQtyChange(p, String(p.quantity ?? 0));
+            }
+          }}
+          className={`${styles.quickQtyInput} ${
+            isQtyDirty ? quickStyles.quickQtyInputDirty : ""
+          }`}
+        />
+        {showSetZeroInline && (
+          <button
+            type="button"
+            disabled={savingBatch || isQtyZero}
+            onClick={() => stageSetZero(p)}
+            className={`${styles.setZeroBtn} ${isQtyZero ? styles.setZeroBtnDone : ""}`}
+            title={isQtyZero ? "Quantity is 0" : "Set quantity to 0"}
+          >
+            {isQtyZero ? "0" : "Set 0"}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const handlePrevPage = () => {
     if (currentPage > 1) setCurrentPage((prev) => prev - 1);
@@ -413,24 +885,50 @@ export default function Inventory() {
 
   return (
     <div className={styles.container}>
-      {/* 📑 TABS: ACTIVE vs TRASH */}
+      {/* 📑 TABS: ACTIVE vs QUICK STOCK vs TRASH */}
       <div className={styles.tabsHeader}>
         <button
           className={`${styles.tabBtn} ${viewMode === "active" ? styles.activeTab : ""}`}
-          onClick={() => setViewMode("active")}
+          onClick={() => handleSwitchViewMode("active")}
         >
           Active Products ({products.length})
         </button>
         <button
+          className={`${styles.tabBtn} ${viewMode === "quick" ? styles.activeTab : ""}`}
+          onClick={() => handleSwitchViewMode("quick")}
+        >
+          Quick Stock ({products.length})
+        </button>
+        <button
           className={`${styles.tabBtn} ${viewMode === "deleted" ? styles.activeTab : ""}`}
-          onClick={() => setViewMode("deleted")}
+          onClick={() => handleSwitchViewMode("deleted")}
         >
           Trash ({deletedProducts.length})
         </button>
       </div>
 
+      {/* ✅ STATUS FEEDBACK BANNER */}
+      {statusBanner && (
+        <div
+          className={`${styles.statusBanner} ${
+            statusBanner.type === "error"
+              ? styles.statusBannerError
+              : styles.statusBannerSuccess
+          }`}
+        >
+          <span>{statusBanner.message}</span>
+          <button
+            type="button"
+            className={styles.statusBannerClose}
+            onClick={() => setStatusBanner(null)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* 🛠️ PREMIUM CONTROLS & FILTERING DASHBOARD */}
-      <div className={styles.controlsBar}>
+      <div className={`${styles.controlsBar} ${quickStyles.controlsBarTop}`}>
         <div className={styles.searchWrapper}>
           <svg
             className={styles.searchIcon}
@@ -496,7 +994,7 @@ export default function Inventory() {
       </div>
 
       {/* 📊 RESULTS METRICS */}
-      <div className={styles.metricsBar}>
+      <div className={`${styles.metricsBar} ${quickStyles.metricsBarTop}`}>
         <div className={styles.metricsText}>
           Showing <strong>{totalItems > 0 ? (currentPage - 1) * itemsPerPage + 1 : 0}</strong> -{" "}
           <strong>{Math.min(currentPage * itemsPerPage, totalItems)}</strong> of{" "}
@@ -508,7 +1006,9 @@ export default function Inventory() {
           )}
           {stockStatus !== "All" && (
             <span className={styles.activeFilterBadge}>
-              Stock: {stockStatus === "inStock" ? "In Stock" : "Out of Stock"}
+              Stock:{" "}
+              {STOCK_STATUS_OPTIONS.find((o) => o.value === stockStatus)?.label ||
+                stockStatus}
             </span>
           )}
         </div>
@@ -520,218 +1020,353 @@ export default function Inventory() {
             options={PAGE_SIZE_OPTIONS}
             onChange={(e) => setItemsPerPage(Number(e?.target ? e.target.value : e))}
             size="sm"
+            align="right"
             showIcon={false}
           />
           <span>per page</span>
         </div>
       </div>
 
+      {/* ⚡ BULK STOCK ACTION BAR */}
+      {viewMode !== "deleted" && totalItems > 0 && (
+        <div className={styles.bulkBar}>
+          <div className={styles.bulkBarLeft}>
+            <span className={styles.bulkCount}>
+              {selectedIds.size > 0
+                ? `${selectedIds.size} selected`
+                : "Select rows or update all filtered"}
+            </span>
+            {allPageSelected && !allFilteredSelected && totalItems > pageIds.length && (
+              <button
+                type="button"
+                className={styles.bulkLinkBtn}
+                onClick={selectAllFiltered}
+              >
+                Select all {totalItems} filtered
+              </button>
+            )}
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                className={styles.bulkLinkBtn}
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className={styles.bulkBarActions}>
+            {selectedIds.size > 0 ? (
+              <>
+                <button
+                  type="button"
+                  disabled={savingBatch}
+                  className={styles.bulkZeroBtn}
+                  onClick={() =>
+                    stageBulkQty(
+                      Array.from(selectedIds),
+                      0,
+                      `${selectedIds.size} selected product${selectedIds.size === 1 ? "" : "s"}`
+                    )
+                  }
+                >
+                  Set Selected Qty to 0
+                </button>
+                <div className={styles.bulkCustomGroup}>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={bulkQtyInput}
+                    onChange={(e) => setBulkQtyInput(e.target.value)}
+                    className={styles.bulkQtyInput}
+                    aria-label="Bulk quantity value"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingBatch}
+                    className={styles.bulkApplyBtn}
+                    onClick={() =>
+                      stageBulkQty(
+                        Array.from(selectedIds),
+                        bulkQtyInput,
+                        `${selectedIds.size} selected product${selectedIds.size === 1 ? "" : "s"}`
+                      )
+                    }
+                  >
+                    Apply Qty
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={savingBatch}
+                className={styles.bulkZeroBtn}
+                onClick={() =>
+                  stageBulkQty(
+                    filteredIds,
+                    0,
+                    `all ${filteredIds.length} filtered product${filteredIds.length === 1 ? "" : "s"}`
+                  )
+                }
+              >
+                Set All Filtered ({filteredIds.length}) to 0
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 📦 DATA TABLE */}
       <div className={styles.tableContainer}>
-        <table className={styles.table}>
+        {viewMode === "quick" ? (
+          <table className={`${styles.table} ${styles.quickTable} ${quickStyles.fixedQuickTable}`}>
+            <thead>
+              <tr>
+                <th className={`${styles.checkboxCol} ${quickStyles.colCheckbox}`}>
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectPage}
+                    className={styles.rowCheckbox}
+                    aria-label="Select all products on page"
+                  />
+                </th>
+                <th className={quickStyles.colQuickProduct}>Product</th>
+                <th className={quickStyles.colQuickQty}>Qty</th>
+                <th className={quickStyles.colInStock}>In Stock</th>
+                <th className={`${quickStyles.colQuickAction} ${quickStyles.stickyRightCol}`}>Quick Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedProducts.length > 0 ? (
+                paginatedProducts.map((p) => {
+                  const { inStockValue, isDirty, isQtyZero } = getEffectiveProduct(p);
+                  return (
+                    <tr
+                      key={p._id}
+                      className={`${selectedIds.has(p._id) ? `${styles.selectedRow} ${quickStyles.selectedRowCol}` : ""} ${
+                        isDirty ? quickStyles.dirtyRow : ""
+                      }`}
+                    >
+                      <td data-label="Select" className={`${styles.checkboxCol} ${quickStyles.colCheckbox}`}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(p._id)}
+                          onChange={() => toggleSelectId(p._id)}
+                          className={styles.rowCheckbox}
+                          aria-label={`Select ${p.name}`}
+                        />
+                      </td>
+                      <td data-label="Product" className={quickStyles.colQuickProduct}>
+                        <div className={styles.quickProductCell}>
+                          <img
+                            src={p.mainImage}
+                            className={`${styles.quickImage} ${quickStyles.hoverableImage}`}
+                            alt={p.name}
+                            onMouseEnter={(e) => showImagePreview(e, p)}
+                            onMouseLeave={hideImagePreview}
+                          />
+                          <div className={styles.quickProductMeta}>
+                            {renderTruncatedText(p.name, 34, styles.productName)}
+                            <div className={styles.quickSubMeta}>
+                              {renderTruncatedText(`₹${p.price}`, 10, styles.productPrice)}
+                              <span
+                                className={
+                                  p.status === "draft"
+                                    ? styles.badgeDraft
+                                    : styles.badgePublished
+                                }
+                              >
+                                {p.status === "draft" ? "Draft" : "Public"}
+                              </span>
+                              {isDirty && (
+                                <span className={quickStyles.unsavedBadge}>Unsaved</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td data-label="Qty" className={quickStyles.colQuickQty}>
+                        {renderQuickQtyCell(p, false)}
+                      </td>
+                      <td data-label="In Stock" className={quickStyles.colInStock}>
+                        <button
+                          type="button"
+                          disabled={savingBatch}
+                          onClick={() => stageToggleInStock(p)}
+                          className={`${styles.stockToggleBtn} ${
+                            inStockValue ? styles.inStockBadge : styles.outOfStockBadge
+                          }`}
+                          title="Click to toggle In Stock status"
+                        >
+                          {inStockValue ? "In Stock" : "Out of Stock"}
+                        </button>
+                      </td>
+                      <td data-label="Quick Action" className={`${quickStyles.colQuickAction} ${quickStyles.stickyRightCol}`}>
+                        <button
+                          type="button"
+                          disabled={savingBatch || isQtyZero}
+                          onClick={() => stageSetZero(p)}
+                          className={`${styles.setZeroLgBtn} ${
+                            isQtyZero ? styles.setZeroBtnDone : ""
+                          }`}
+                        >
+                          {isQtyZero ? "Qty is 0" : "Set Qty = 0"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan="5" className={styles.noResultsCell}>
+                    <div className={styles.noResults}>
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="8" y1="12" x2="16" y2="12"></line>
+                      </svg>
+                      <p>No products match your filters</p>
+                      <button
+                        className={styles.resetFiltersBtn}
+                        onClick={() => {
+                          setSearchQuery("");
+                          setSelectedCategory("All");
+                          setStockStatus("All");
+                        }}
+                      >
+                        Reset All Filters
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        ) : (
+        <table className={`${styles.table} ${quickStyles.fixedTable}`}>
           <thead>
             <tr>
-              <th>Image</th>
-              <th>Name</th>
-              <th>Description</th>
-              <th>Price</th>
-              <th>Qty</th>
-              <th>In Stock</th>
-              <th>Status</th>
-              <th>Weight</th>
-              <th>Categories</th>
-              <th>Dimensions</th>
-              <th>Dates</th>
-              <th>Actions</th>
+              {viewMode === "active" && (
+                <th className={`${styles.checkboxCol} ${quickStyles.colCheckbox}`}>
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectPage}
+                    className={styles.rowCheckbox}
+                    aria-label="Select all products on page"
+                  />
+                </th>
+              )}
+              <th className={quickStyles.colImage}>Image</th>
+              <th className={quickStyles.colName}>Name</th>
+              <th className={quickStyles.colQty}>Qty</th>
+              <th className={quickStyles.colInStock}>In Stock</th>
+              <th className={quickStyles.colPrice}>Price</th>
+              <th className={quickStyles.colStatus}>Status</th>
+              <th className={quickStyles.colDesc}>Description</th>
+              <th className={quickStyles.colWeight}>Weight</th>
+              <th className={quickStyles.colCategories}>Categories</th>
+              <th className={quickStyles.colDimensions}>Dimensions</th>
+              <th className={quickStyles.colDates}>Dates</th>
+              <th className={`${quickStyles.colActions} ${quickStyles.stickyRightCol}`}>Actions</th>
             </tr>
           </thead>
 
           <tbody>
             {paginatedProducts.length > 0 ? (
-              paginatedProducts.map((p) =>
-                editId === p._id ? (
-                  <React.Fragment key={p._id}>
-                    <tr className={styles.editRow}>
-                      <td data-label="Image">
-                        <img src={formData.mainImage} className={styles.image} alt={formData.name} />
-                      </td>
+              paginatedProducts.map((p) => {
+                const { inStockValue, isDirty } = getEffectiveProduct(p);
+                const plainDesc = stripMarkdownPlain(p.description);
+                const dimText =
+                  p.dimension?.length || p.dimensions?.length
+                    ? `${p.dimension?.length || p.dimensions?.length}×${
+                        p.dimension?.width || p.dimensions?.width
+                      } cm`
+                    : "N/A";
+                const weightText = p.weight ? `${p.weight}kg` : "—";
+                const priceText = `₹${p.price ?? 0}`;
+                const createdStr = p.createdAt
+                  ? new Date(p.createdAt).toLocaleDateString()
+                  : "—";
+                const updatedStr = p.updatedAt
+                  ? new Date(p.updatedAt).toLocaleDateString()
+                  : "—";
+                const fullDatesText = `Created: ${createdStr}\nUpdated: ${updatedStr}`;
 
-                      <td data-label="Name">
+                return (
+                  <tr
+                    key={p._id}
+                    className={`${
+                      viewMode === "active" && selectedIds.has(p._id)
+                        ? `${styles.selectedRow} ${quickStyles.selectedRowCol}`
+                        : ""
+                    } ${viewMode === "active" && isDirty ? quickStyles.dirtyRow : ""}`}
+                  >
+                    {viewMode === "active" && (
+                      <td data-label="Select" className={`${styles.checkboxCol} ${quickStyles.colCheckbox}`}>
                         <input
-                          name="name"
-                          value={formData.name}
-                          onChange={handleChange}
-                          className={styles.input}
+                          type="checkbox"
+                          checked={selectedIds.has(p._id)}
+                          onChange={() => toggleSelectId(p._id)}
+                          className={styles.rowCheckbox}
+                          aria-label={`Select ${p.name}`}
                         />
                       </td>
-
-                      <td data-label="Description">
-                        <textarea
-                          name="description"
-                          value={formData.description}
-                          onChange={handleChange}
-                          className={styles.textarea}
-                          placeholder="Markdown description here..."
-                        />
-                      </td>
-
-                      <td data-label="Price">
-                        <input
-                          name="price"
-                          value={formData.price}
-                          onChange={handleChange}
-                          className={styles.input}
-                        />
-                      </td>
-
-                      <td data-label="Qty">
-                        <input
-                          name="quantity"
-                          value={formData.quantity}
-                          onChange={handleChange}
-                          className={styles.input}
-                        />
-                      </td>
-
-                      <td data-label="In Stock">
-                        <div
-                          className={`${styles.toggle} ${
-                            formData.inStock ? styles.toggleOn : styles.toggleOff
+                    )}
+                    <td data-label="Image" className={quickStyles.colImage}>
+                      <img
+                        src={p.mainImage}
+                        className={`${styles.image} ${quickStyles.hoverableImage}`}
+                        alt={p.name}
+                        onMouseEnter={(e) => showImagePreview(e, p)}
+                        onMouseLeave={hideImagePreview}
+                      />
+                    </td>
+                    <td data-label="Name" className={`${styles.productName} ${quickStyles.colName}`}>
+                      {renderTruncatedText(p.name, 22)}
+                    </td>
+                    <td data-label="Qty" className={quickStyles.colQty}>
+                      {viewMode === "active" ? renderQuickQtyCell(p, true) : p.quantity}
+                    </td>
+                    <td data-label="In Stock" className={quickStyles.colInStock}>
+                      {viewMode === "active" ? (
+                        <button
+                          type="button"
+                          disabled={savingBatch}
+                          onClick={() => stageToggleInStock(p)}
+                          className={`${styles.stockToggleBtn} ${
+                            inStockValue ? styles.inStockBadge : styles.outOfStockBadge
                           }`}
-                          onClick={toggleInStock}
+                          title="Click to toggle In Stock status"
                         >
-                          <div className={styles.knob}></div>
-                        </div>
-                      </td>
-
-                      <td data-label="Status">
-                        <CustomDropdown
-                          name="status"
-                          value={formData.status || "public"}
-                          options={ROW_STATUS_OPTIONS}
-                          onChange={handleChange}
-                          size="sm"
-                          showIcon={false}
-                        />
-                      </td>
-
-                      <td data-label="Weight">
-                        <input
-                          name="weight"
-                          value={formData.weight}
-                          onChange={handleChange}
-                          className={styles.input}
-                        />
-                      </td>
-
-                      <td data-label="Categories">
-                        <input
-                          value={formData.categories}
-                          onChange={(e) =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              categories: e.target.value,
-                            }))
+                          {inStockValue ? "In Stock" : "Out of Stock"}
+                        </button>
+                      ) : (
+                        <span
+                          className={
+                            p.inStock ? styles.inStockBadge : styles.outOfStockBadge
                           }
-                          placeholder="plant, indoor"
-                          className={styles.input}
-                        />
-                      </td>
-
-                      <td className={styles.dimensions} data-label="Dimensions">
-                        <input
-                          placeholder="L"
-                          name="length"
-                          value={formData.dimension.length}
-                          onChange={handleDimensionChange}
-                          className={styles.input}
-                        />
-                        <input
-                          placeholder="W"
-                          name="width"
-                          value={formData.dimension.width}
-                          onChange={handleDimensionChange}
-                          className={styles.input}
-                        />
-                      </td>
-
-                      <td className={styles.dates} data-label="Dates">
-                        <small>Editing Mode</small>
-                      </td>
-
-                      <td data-label="Actions">
-                        <button className={styles.saveBtn} onClick={handleSave}>
-                          Save
-                        </button>
-                        <button
-                          className={styles.cancelBtn}
-                          onClick={() => setEditId(null)}
                         >
-                          Cancel
-                        </button>
-                      </td>
-                    </tr>
-
-                    {/* SUB IMAGES EDITING ROW */}
-                    <tr className={styles.editSubRow}>
-                      <td colSpan="12" className={styles.subImagesRow} data-label="Sub Images">
-                        <div className={styles.subImagesTitle}>Sub Images</div>
-                        <div className={styles.subImagesList}>
-                          {formData.subImages.map((img, i) => (
-                            <div key={i} className={styles.subImageInput}>
-                              <input
-                                value={img}
-                                onChange={(e) => updateSubImage(i, e.target.value)}
-                                placeholder="Image URL"
-                                className={styles.input}
-                              />
-                              <button onClick={() => removeSubImage(i)}>✕</button>
-                            </div>
-                          ))}
-                        </div>
-                        <button onClick={addSubImage} className={styles.addBtn}>
-                          + Add Sub Image
-                        </button>
-                      </td>
-                    </tr>
-                  </React.Fragment>
-                ) : (
-                  <tr key={p._id}>
-                    <td data-label="Image">
-                      <img src={p.mainImage} className={styles.image} alt={p.name} />
-                    </td>
-                    <td data-label="Name" className={styles.productName}>
-                      {p.name}
-                    </td>
-                    <td data-label="Description" className={styles.productDesc}>
-                      <div className={styles.descriptionText}>
-                        {stripMarkdownAndTruncate(p.description, 65)}
-                      </div>
-                      {p.description && p.description.length > 65 && (
-                        <button
-                          className={styles.readMoreBadge}
-                          onClick={() => setPreviewProduct(p)}
-                          title="View Fully Rendered Markdown Description"
-                        >
-                          View Markdown
-                        </button>
+                          {p.inStock ? "In Stock" : "Out of Stock"}
+                        </span>
                       )}
                     </td>
-                    <td data-label="Price" className={styles.productPrice}>
-                      ₹{p.price}
-                    </td>
-                    <td data-label="Qty">{p.quantity}</td>
-                    <td data-label="In Stock">
-                      <span
-                        className={
-                          p.inStock ? styles.inStockBadge : styles.outOfStockBadge
-                        }
-                      >
-                        {p.inStock ? "In Stock" : "Out of Stock"}
-                      </span>
+                    <td data-label="Price" className={`${styles.productPrice} ${quickStyles.colPrice}`}>
+                      {renderTruncatedText(priceText, 10)}
                     </td>
 
-                    <td data-label="Status">
+                    <td data-label="Status" className={quickStyles.colStatus}>
                       <span
                         className={
                           p.status === "draft" ? styles.badgeDraft : styles.badgePublished
@@ -741,70 +1376,111 @@ export default function Inventory() {
                       </span>
                     </td>
 
-                    <td data-label="Weight">{p.weight}kg</td>
-                    <td data-label="Categories">
-                      <div className={styles.categoriesTags}>
-                        {(p.categories || []).map((cat) => (
-                          <span key={cat} className={styles.categoryTag}>
-                            {cat}
-                          </span>
-                        ))}
+                    <td data-label="Description" className={`${styles.productDesc} ${quickStyles.colDesc}`}>
+                      <div className={quickStyles.compactDescCell}>
+                        {renderTruncatedText(plainDesc, 32, quickStyles.compactDescLine)}
+                        {plainDesc.length > 32 && (
+                          <button
+                            type="button"
+                            className={quickStyles.compactReadMoreBtn}
+                            onClick={() => setPreviewProduct(p)}
+                            title="View Fully Rendered Markdown Description"
+                          >
+                            View Markdown
+                          </button>
+                        )}
                       </div>
                     </td>
-                    <td data-label="Dimensions" className={styles.dimensionsText}>
-                      {p.dimension?.length || p.dimensions?.length ? (
-                        `${p.dimension?.length || p.dimensions?.length}×${p.dimension?.width || p.dimensions?.width} cm`
-                      ) : (
-                        "N/A"
-                      )}
+
+                    <td data-label="Weight" className={quickStyles.colWeight}>
+                      {renderTruncatedText(weightText, 9)}
                     </td>
-                    <td data-label="Dates" className={styles.dates}>
-                      <small>
-                        Created: {new Date(p.createdAt).toLocaleDateString()}
+                    <td data-label="Categories" className={quickStyles.colCategories}>
+                      {renderCategoriesCell(p.categories)}
+                    </td>
+                    <td data-label="Dimensions" className={`${styles.dimensionsText} ${quickStyles.colDimensions}`}>
+                      {renderTruncatedText(dimText, 14)}
+                    </td>
+                    <td
+                      data-label="Dates"
+                      className={`${styles.dates} ${quickStyles.colDates}`}
+                      onMouseEnter={(e) => showTooltip(e, fullDatesText)}
+                      onMouseLeave={hideTooltip}
+                    >
+                      <small className={quickStyles.cellTextSingle}>
+                        Created: {createdStr}
                       </small>
-                      <small>
-                        Updated: {new Date(p.updatedAt).toLocaleDateString()}
+                      <small className={quickStyles.cellTextSingle}>
+                        Updated: {updatedStr}
                       </small>
                     </td>
-                    <td data-label="Actions">
+                    <td data-label="Actions" className={`${quickStyles.colActions} ${quickStyles.stickyRightCol}`}>
                       {viewMode === "active" ? (
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className={quickStyles.iconActionsGroup}>
                           <button
-                            className={styles.editBtn}
-                            onClick={() => handleEdit(p)}
+                            type="button"
+                            className={`${quickStyles.iconActionBtn} ${quickStyles.iconEditBtn}`}
+                            onClick={() => {
+                              hideTooltip();
+                              handleEdit(p);
+                            }}
+                            onMouseEnter={(e) => showTooltip(e, "Edit")}
+                            onMouseLeave={hideTooltip}
+                            aria-label={`Edit ${p.name}`}
                           >
-                            Edit
+                            <FiEdit2 size={16} />
                           </button>
                           <button
-                            className={styles.trashBtn}
-                            onClick={() => triggerDelete(p._id, p.name)}
+                            type="button"
+                            className={`${quickStyles.iconActionBtn} ${quickStyles.iconTrashBtn}`}
+                            onClick={() => {
+                              hideTooltip();
+                              triggerDelete(p._id, p.name);
+                            }}
+                            onMouseEnter={(e) => showTooltip(e, "Move to Trash")}
+                            onMouseLeave={hideTooltip}
+                            aria-label={`Move ${p.name} to Trash`}
                           >
-                            Move to Trash
+                            <FiTrash2 size={16} />
                           </button>
                         </div>
                       ) : (
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div className={quickStyles.iconActionsGroup}>
                           <button
-                            className={styles.restoreBtn}
-                            onClick={() => triggerRestore(p._id, p.name)}
+                            type="button"
+                            className={`${quickStyles.iconActionBtn} ${quickStyles.iconRestoreBtn}`}
+                            onClick={() => {
+                              hideTooltip();
+                              triggerRestore(p._id, p.name);
+                            }}
+                            onMouseEnter={(e) => showTooltip(e, "Restore")}
+                            onMouseLeave={hideTooltip}
+                            aria-label={`Restore ${p.name}`}
                           >
-                            Restore
+                            <FiRotateCcw size={16} />
                           </button>
                           <button
-                            className={styles.permanentDeleteBtn}
-                            onClick={() => triggerPermanentDelete(p._id, p.name)}
+                            type="button"
+                            className={`${quickStyles.iconActionBtn} ${quickStyles.iconDeletePermBtn}`}
+                            onClick={() => {
+                              hideTooltip();
+                              triggerPermanentDelete(p._id, p.name);
+                            }}
+                            onMouseEnter={(e) => showTooltip(e, "Delete Permanently")}
+                            onMouseLeave={hideTooltip}
+                            aria-label={`Delete ${p.name} permanently`}
                           >
-                            Delete Permanently
+                            <FiTrash2 size={16} />
                           </button>
                         </div>
                       )}
                     </td>
                   </tr>
-                )
-              )
+                );
+              })
             ) : (
               <tr>
-                <td colSpan="12" className={styles.noResultsCell}>
+                <td colSpan={viewMode === "active" ? "13" : "12"} className={styles.noResultsCell}>
                   <div className={styles.noResults}>
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -835,7 +1511,54 @@ export default function Inventory() {
             )}
           </tbody>
         </table>
+        )}
       </div>
+
+      {/* 💾 SAVE BAR AT THE END */}
+      {viewMode !== "deleted" && (
+        <div
+          className={`${quickStyles.endSaveBar} ${
+            dirtySummary.totalDirty > 0 ? quickStyles.endSaveBarActive : ""
+          }`}
+        >
+          <div className={quickStyles.endSaveInfo}>
+            {dirtySummary.totalDirty > 0 ? (
+              <span>
+                <strong>{dirtySummary.totalDirty}</strong> unsaved stock{" "}
+                {dirtySummary.totalDirty === 1 ? "change" : "changes"} ready to save
+              </span>
+            ) : (
+              <span className={quickStyles.endSaveMuted}>
+                Edit quantities or click &quot;Set 0&quot; above, then click Save Changes here.
+              </span>
+            )}
+          </div>
+          <div className={quickStyles.endSaveActions}>
+            {dirtySummary.totalDirty > 0 && (
+              <button
+                type="button"
+                disabled={savingBatch}
+                onClick={handleDiscardAllPending}
+                className={styles.cancelBtn}
+              >
+                Discard
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={savingBatch || dirtySummary.totalDirty === 0}
+              onClick={handleSaveAllPending}
+              className={quickStyles.endSaveBtn}
+            >
+              {savingBatch
+                ? "Saving..."
+                : dirtySummary.totalDirty > 0
+                ? `Save Changes (${dirtySummary.totalDirty})`
+                : "Save Changes"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 🎛️ PAGINATION FOOTER */}
       {totalPages > 1 && (
@@ -1058,6 +1781,299 @@ export default function Inventory() {
               >
                 Delete Permanently
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ✏️ EDIT PRODUCT MODAL */}
+      {editId && (
+        <div className={styles.modalOverlay} onClick={handleCloseEditModal}>
+          <form
+            className={`${styles.modalContent} ${quickStyles.editModalContent}`}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSave}
+          >
+            <div className={styles.modalHeader}>
+              <h3 className={styles.modalTitle}>
+                Edit Product{formData.name ? `: ${formData.name}` : ""}
+              </h3>
+              <button
+                type="button"
+                className={styles.modalCloseIcon}
+                onClick={handleCloseEditModal}
+                disabled={editSaving}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.modalBody}>
+              <div className={quickStyles.editFormGrid}>
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Product Name</label>
+                  <input
+                    name="name"
+                    value={formData.name}
+                    onChange={handleChange}
+                    className={styles.input}
+                    required
+                  />
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    name="price"
+                    value={formData.price}
+                    onChange={handleChange}
+                    className={styles.input}
+                    required
+                  />
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Quantity</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    name="quantity"
+                    value={formData.quantity}
+                    onChange={handleChange}
+                    className={styles.input}
+                    required
+                  />
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Weight (kg)</label>
+                  <input
+                    name="weight"
+                    value={formData.weight}
+                    onChange={handleChange}
+                    className={styles.input}
+                  />
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Status</label>
+                  <CustomDropdown
+                    name="status"
+                    value={formData.status || "public"}
+                    options={ROW_STATUS_OPTIONS}
+                    onChange={handleChange}
+                    fullWidth
+                    showIcon={false}
+                  />
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Stock Availability</label>
+                  <div className={quickStyles.editToggleRow}>
+                    <div
+                      className={`${styles.toggle} ${
+                        formData.inStock ? styles.toggleOn : styles.toggleOff
+                      }`}
+                      onClick={toggleInStock}
+                    >
+                      <div className={styles.knob}></div>
+                    </div>
+                    <span className={quickStyles.editToggleText}>
+                      {formData.inStock ? "In Stock" : "Out of Stock"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Dimensions (L × W cm)</label>
+                  <div className={quickStyles.editDimensionsRow}>
+                    <input
+                      placeholder="Length"
+                      name="length"
+                      value={formData.dimension.length}
+                      onChange={handleDimensionChange}
+                      className={styles.input}
+                    />
+                    <input
+                      placeholder="Width"
+                      name="width"
+                      value={formData.dimension.width}
+                      onChange={handleDimensionChange}
+                      className={styles.input}
+                    />
+                  </div>
+                </div>
+
+                <div className={quickStyles.editFormField}>
+                  <label className={quickStyles.editLabel}>Categories (comma separated)</label>
+                  <input
+                    value={formData.categories}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        categories: e.target.value,
+                      }))
+                    }
+                    placeholder="plant, indoor"
+                    className={styles.input}
+                  />
+                </div>
+
+                <div className={quickStyles.editFormFieldFull}>
+                  <label className={quickStyles.editLabel}>Main Image URL</label>
+                  <div className={quickStyles.editImagePreviewRow}>
+                    {formData.mainImage && (
+                      <img
+                        src={formData.mainImage}
+                        alt={formData.name || "Product"}
+                        className={quickStyles.editImageThumb}
+                      />
+                    )}
+                    <input
+                      name="mainImage"
+                      value={formData.mainImage}
+                      onChange={handleChange}
+                      placeholder="https://..."
+                      className={styles.input}
+                    />
+                  </div>
+                </div>
+
+                <div className={quickStyles.editFormFieldFull}>
+                  <label className={quickStyles.editLabel}>Description (Markdown)</label>
+                  <textarea
+                    name="description"
+                    value={formData.description}
+                    onChange={handleChange}
+                    className={`${styles.textarea} ${quickStyles.editTextarea}`}
+                    placeholder="Markdown description here..."
+                  />
+                </div>
+
+                <div className={quickStyles.editFormFieldFull}>
+                  <label className={quickStyles.editLabel}>Sub Images</label>
+                  <div className={quickStyles.editSubImagesBox}>
+                    {formData.subImages.length > 0 ? (
+                      formData.subImages.map((img, i) => (
+                        <div key={i} className={quickStyles.editSubImageRow}>
+                          {img && (
+                            <img
+                              src={img}
+                              alt={`Sub ${i + 1}`}
+                              className={quickStyles.editSubImageThumb}
+                            />
+                          )}
+                          <input
+                            value={img}
+                            onChange={(e) => updateSubImage(i, e.target.value)}
+                            placeholder="Image URL"
+                            className={styles.input}
+                          />
+                          <button
+                            type="button"
+                            className={quickStyles.editRemoveSubBtn}
+                            onClick={() => removeSubImage(i)}
+                            title="Remove sub image"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))
+                    ) : (
+                      <span className={quickStyles.endSaveMuted} style={{ fontSize: "13px" }}>
+                        No sub images added yet.
+                      </span>
+                    )}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={addSubImage}
+                        className={styles.addBtn}
+                      >
+                        + Add Sub Image
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className={quickStyles.editModalFooter}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={handleCloseEditModal}
+                disabled={editSaving}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={styles.saveBtn}
+                disabled={editSaving}
+              >
+                {editSaving ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 💬 FLOATING FULL-CONTENT TOOLTIP */}
+      {tooltip.visible && tooltip.text && (
+        <div
+          className={quickStyles.floatingTooltip}
+          style={{
+            left: `${tooltip.x}px`,
+            top: `${tooltip.y}px`,
+            transform: tooltip.placeBelow
+              ? "translate(-50%, 0)"
+              : "translate(-50%, -100%)",
+          }}
+          role="tooltip"
+        >
+          {tooltip.text}
+        </div>
+      )}
+
+      {/* 🖼️ FLOATING IMAGE HOVER PREVIEW */}
+      {imagePreview.visible && imagePreview.src && (
+        <div
+          className={quickStyles.imagePreviewCard}
+          style={{
+            left: `${imagePreview.x}px`,
+            top: `${imagePreview.y}px`,
+          }}
+        >
+          <div className={quickStyles.imagePreviewFrame}>
+            <img
+              src={imagePreview.src}
+              alt={imagePreview.name}
+              className={quickStyles.imagePreviewImg}
+              onLoad={(e) => {
+                const { naturalWidth, naturalHeight, src: loadedSrc } = e.currentTarget;
+                setImagePreview((prev) =>
+                  prev.visible && prev.src === loadedSrc
+                    ? { ...prev, naturalW: naturalWidth, naturalH: naturalHeight }
+                    : prev
+                );
+              }}
+            />
+          </div>
+          <div className={quickStyles.imagePreviewMeta}>
+            <div className={quickStyles.imagePreviewName}>{imagePreview.name}</div>
+            <div className={quickStyles.imagePreviewDims}>
+              <span>
+                {imagePreview.naturalW > 0
+                  ? `Image: ${imagePreview.naturalW} × ${imagePreview.naturalH} px`
+                  : "Loading dimensions..."}
+              </span>
+              {imagePreview.productDims && (
+                <span>Size: {imagePreview.productDims}</span>
+              )}
             </div>
           </div>
         </div>

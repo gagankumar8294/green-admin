@@ -1193,3 +1193,325 @@
     transform: scale(1);
   }
 }
+
+/* ==========================================================================
+   ⚡ QUICK STOCK, BULK SELECTION & INLINE QTY CONTROLS
+   ========================================================================== */
+
+.statusBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.statusBannerSuccess {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.statusBannerError {
+  background: rgba(229, 57, 53, 0.14);
+  color: #e53935;
+  border: 1px solid rgba(229, 57, 53, 0.3);
+}
+
+.statusBannerClose {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 6px;
+  opacity: 0.75;
+}
+
+.statusBannerClose:hover {
+  opacity: 1;
+}
+
+.bulkBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px var(--shadow-color);
+}
+
+.bulkBarLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bulkCount {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bulkLinkBtn {
+  background: transparent;
+  border: none;
+  color: #10b981;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  text-decoration: underline;
+}
+
+.bulkLinkBtn:hover {
+  opacity: 0.85;
+}
+
+.bulkBarActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bulkZeroBtn {
+  background: #e53935;
+  color: #fff;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.bulkZeroBtn:hover:not(:disabled) {
+  background: #c62828;
+}
+
+.bulkZeroBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bulkCustomGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bulkQtyInput {
+  width: 76px;
+  padding: 7px 10px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: center;
+}
+
+.bulkQtyInput:focus {
+  outline: none;
+  border-color: #10b981;
+}
+
+.bulkApplyBtn {
+  background: #1976d2;
+  color: #fff;
+  border: none;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.bulkApplyBtn:hover:not(:disabled) {
+  background: #1565c0;
+}
+
+.bulkApplyBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.checkboxCol {
+  width: 42px;
+  text-align: center !important;
+}
+
+.rowCheckbox {
+  width: 16px;
+  height: 16px;
+  accent-color: #10b981;
+  cursor: pointer;
+}
+
+.selectedRow {
+  background-color: rgba(16, 185, 129, 0.08) !important;
+}
+
+.quickQtyWrapper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quickQtyInput {
+  width: 68px;
+  padding: 6px 8px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.quickQtyInput:focus {
+  outline: none;
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+.quickSaveBtn {
+  background: #10b981;
+  color: #fff;
+  border: none;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quickSaveBtn:hover:not(:disabled) {
+  background: #059669;
+}
+
+.setZeroBtn {
+  background: rgba(229, 57, 53, 0.12);
+  color: #e53935;
+  border: 1px solid rgba(229, 57, 53, 0.3);
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.setZeroBtn:hover:not(:disabled) {
+  background: #e53935;
+  color: #fff;
+}
+
+.setZeroLgBtn {
+  background: #e53935;
+  color: #fff;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.setZeroLgBtn:hover:not(:disabled) {
+  background: #c62828;
+}
+
+.setZeroBtnDone,
+.setZeroBtnDone:hover {
+  background: var(--hover-bg) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--card-border) !important;
+  opacity: 0.55;
+  cursor: default !important;
+}
+
+.stockToggleBtn {
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.2s ease;
+  white-space: nowrap;
+}
+
+.stockToggleBtn:hover:not(:disabled) {
+  transform: scale(1.03);
+}
+
+.stockToggleBtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.quickProductCell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quickImage {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  flex-shrink: 0;
+}
+
+.quickProductMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quickSubMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .tabsHeader {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tabBtn {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .bulkBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bulkBarActions {
+    justify-content: flex-start;
+  }
+
+  .quickProductCell {
+    justify-content: flex-end;
+    text-align: right;
+  }
+}
